@@ -398,6 +398,7 @@ function e.Droplist:set_val1()
 	local menu_tb = self.val2
 	local menu_str = ""
 	for i = 1, #menu_tb, 1 do
+		if self.isDisabled and self.isDisabled(i) then menu_str = menu_str .. "#" end -- grey out
 		if i ~= val then menu_str = menu_str .. menu_tb[i] .. "|"
 		else menu_str = menu_str .. "!" .. menu_tb[i] .. "|" -- add check
 		end
@@ -752,17 +753,19 @@ function e.Slider:draw()
 	if (self.tab & (1 << e.gActiveLayer)) == 0 and self.tab ~= 0 then return end 
 	self:update_zoom() -- check and update if window resized
 	local a  = self.a -- local alpha value required for highlighting the e.Element
-	if self:mouseIN() then a = a + 0.1 -- if in e.Element, increase opacity
-		if self:set_norm_val_m_wheel() then 
+	if not self.disabled then -- disabled sliders are drawn but ignore the mouse
+		if self:mouseIN() then a = a + 0.1 -- if in e.Element, increase opacity
+			if self:set_norm_val_m_wheel() then 
+				if self.onMove then self.onMove() end 
+			end  
+		end
+		if self:mouseLDown() then 
+			a = a + 0.2 -- if e.Element clicked, increase opacity more
+			self:set_val1()
 			if self.onMove then self.onMove() end 
-		end  
+		end
+		if self:mouseRClick() and self.onRClick then self.onRClick() end
 	end
-	if self:mouseLDown() then 
-		a = a + 0.2 -- if e.Element clicked, increase opacity more
-		self:set_val1()
-		if self.onMove then self.onMove() end 
-	end
-	if self:mouseRClick() and self.onRClick then self.onRClick() end
 	gfx.set(self.r, self.g, self.b, a) -- set the drawing colour for the e.Element
 	self:draw_body()
 	self:draw_frame()
