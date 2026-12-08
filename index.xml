@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<index version="1" name="RobU Scripts" commit="0692c3bb7ceaa9490f27172749f0a5af51c992bc">
+<index version="1" name="RobU Scripts" commit="4d1f9f5b49c4eb88f352e7ec612bd7c95bb1bfe0">
   <category name="MIDI Editor/MIDI Ex Machina">
     <reapack name="RobU - MIDI Ex Machina.lua" type="script" desc="MIDI Ex Machina - Note Randomiser, Sequencer, and Euclidean Generator">
       <metadata>
@@ -144,6 +144,24 @@ Code clean-up in preparation for GUI update]]></changelog>
         <source main="midi_editor">https://github.com/RobU23/ReaScripts/raw/0692c3bb7ceaa9490f27172749f0a5af51c992bc/MIDI%20Editor/MIDI%20Ex%20Machina/RobU%20-%20MIDI%20Ex%20Machina.lua</source>
         <source file="eGUI.lua">https://github.com/RobU23/ReaScripts/raw/0692c3bb7ceaa9490f27172749f0a5af51c992bc/MIDI%20Editor/MIDI%20Ex%20Machina/eGUI.lua</source>
         <source file="euclid.lua">https://github.com/RobU23/ReaScripts/raw/0692c3bb7ceaa9490f27172749f0a5af51c992bc/MIDI%20Editor/MIDI%20Ex%20Machina/euclid.lua</source>
+      </version>
+      <version name="1.4" author="RobU" time="2026-11-27T11:00:16Z">
+        <changelog><![CDATA[v1.4
+Added per-note upper-octave exclusion for the Octave X2 option]]></changelog>
+        <source main="midi_editor">https://github.com/thinhnoz1/MidiRandomizer/raw/1531871aa7fd977613ab85d6a8fee746e8989dce/MIDI%20Editor/MIDI%20Ex%20Machina/RobU%20-%20MIDI%20Ex%20Machina.lua</source>
+        <source file="eGUI.lua">https://github.com/thinhnoz1/MidiRandomizer/raw/1531871aa7fd977613ab85d6a8fee746e8989dce/MIDI%20Editor/MIDI%20Ex%20Machina/eGUI.lua</source>
+        <source file="euclid.lua">https://github.com/thinhnoz1/MidiRandomizer/raw/1531871aa7fd977613ab85d6a8fee746e8989dce/MIDI%20Editor/MIDI%20Ex%20Machina/euclid.lua</source>
+      </version>
+      <version name="1.5" author="RobU" time="2026-12-08T11:58:01Z">
+        <changelog><![CDATA[v1.5
+Added Next / Prev buttons to switch octave pages
+Changing Key or Scale now keeps the note weights
+Added a From/To octave range with per-octave note weights and a 'Follow base' toggle per note
+Removed the Octave X2 option, the octave probability slider and the per-note exclusions
+Note: probabilities differ from older versions, and a range no longer includes the root above its top octave]]></changelog>
+        <source main="midi_editor">https://github.com/thinhnoz1/MidiRandomizer/raw/4d1f9f5b49c4eb88f352e7ec612bd7c95bb1bfe0/MIDI%20Editor/MIDI%20Ex%20Machina/RobU%20-%20MIDI%20Ex%20Machina.lua</source>
+        <source file="eGUI.lua">https://github.com/thinhnoz1/MidiRandomizer/raw/4d1f9f5b49c4eb88f352e7ec612bd7c95bb1bfe0/MIDI%20Editor/MIDI%20Ex%20Machina/eGUI.lua</source>
+        <source file="euclid.lua">https://github.com/thinhnoz1/MidiRandomizer/raw/4d1f9f5b49c4eb88f352e7ec612bd7c95bb1bfe0/MIDI%20Editor/MIDI%20Ex%20Machina/euclid.lua</source>
       </version>
     </reapack>
   </category>
