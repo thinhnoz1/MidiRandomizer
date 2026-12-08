@@ -28,9 +28,16 @@
 @donation https://www.paypal.me/RobUrquhart
 @link Reaper http://reaper.fm
 @link Forum Thread http://reaper.fm
-@version 1.4
+@version 1.5
 @author RobU
 @changelog
+	v1.5
+	Added Next / Prev buttons to switch octave pages
+	Changing Key or Scale now keeps the note weights
+	Added a From/To octave range with per-octave note weights and a 'Follow base' toggle per note
+	Removed the Octave X2 option, the octave probability slider and the per-note exclusions
+	Note: probabilities differ from older versions, and a range no longer includes the root above its top octave
+
 	v1.4
 	Added per-note upper-octave exclusion for the Octave X2 option
 
@@ -68,7 +75,7 @@ m = {} -- all ex machina data
 -- user changeable defaults are marked with "(option)"
 m.OS = reaper.GetOS()
 -- window
-m.win_title = "MIDI Ex Machina - v1.4"; m.win_dockstate = 0
+m.win_title = "MIDI Ex Machina - v1.5"; m.win_dockstate = 0
 m.win_x = 10; m.win_y = 10; m.win_w = 900; m.win_h = 280 -- window dimensions
 m.win_bg = {0, 0, 0} -- background colour
 m.def_zoom = 4 -- 100% (option)
@@ -86,7 +93,8 @@ end
 
 -- default octave & key
 -- due to reaper.ini offset value, oct 4 might be oct 3... (fixed in next build)
-m.oct = 4; m.key = 1; m.root = 0 -- (options, except m.root)
+m.oct = 4; m.key = 1; m.root = 0 -- (options, except m.root); m.oct = 'From' octave droplist index
+m.octHi = 4 -- 'To' octave droplist index (never below m.oct)
 
 -- midi editor, take, grid
 m.activeEditor, m.activeTake = nil, nil
@@ -95,12 +103,14 @@ m.reaGrid = 0
 
 -- note randomiser
 m.rndAllNotesF = false -- all notes or only selected notes (option)
-m.rndOctX2F = false -- enable double scale randomisation (option)
 m.rndFirstNoteF = true; -- first note is always root (option)
 --m.rndPermuteF = false; 
 m.pHash = 0 -- midi item state changes
-m.rndOctProb = 1 -- (option - min 0, max 10)
-m.octExcl = {} -- per-slider flag (1-13): true = note never placed in the upper octave by Octave X2
+
+-- per-octave note weights, by page position (1 = base octave)
+m.page = 1 -- octave page shown by the weight sliders
+m.weights = {{}, {}, {}, {}, {}, {}, {}, {}} -- m.weights[page][degree]
+m.custom = {{}, {}, {}, {}, {}, {}, {}, {}} -- true = note uses its own weight instead of following base
 
 -- sequence generator
 m.seqF = true -- generate sequence (option)
@@ -162,7 +172,7 @@ m.curScaleName = "Chromatic" -- (option - !must be a valid scale name!)
 -- various probability tables
 m.preNoteProbTable = {};  m.noteProbTable = {}
 m.preSeqProbTable = {};   m.seqProbTable  = {}
-m.accProbTable = {};      m.octProbTable  = {}
+m.accProbTable = {}
 m.legProbTable = {}
 
 pExtSaveStateF = false -- when true, update the pExtState for saving
@@ -316,23 +326,20 @@ end
 --  randomiser  ----------------------------------------------------------------
 --------------------------------------------------------------------------------
 
-function GenOctaveTable(probTable, probSlider)
--- GenOctaveTable(probTable, velSlider, probSlider)
--- creates an event probability table using values from sliders
+function GenNoteProbTable(preProbTable, probTable)
+-- creates the note table (semitone offsets from root) across every octave in the range
 
-	local i, j = 1, 1
 	ClearTable(probTable)
-	
-	-- single octave
-	for i = 1, (probSlider.max - probSlider.val1) do
-		probTable[j] = 0
-		j = j + 1
-	end
-	
-	-- double octave
-	for i = 1, (probSlider.val1) do
-		probTable[j] = 12
-		j = j + 1
+	local k = 1
+	for page = 1, m.octHi - m.oct + 1 do
+		for i, offset in ipairs(preProbTable) do
+			local own = page == 1 or m.custom[page][i]
+			local weight = (own and m.weights[page][i] or m.weights[1][i]) or 0
+			for l = 1, weight do
+				probTable[k] = offset + (page - 1) * 12
+				k = k + 1
+			end
+		end
 	end
 end
 
@@ -343,15 +350,6 @@ function GetUniqueNote(note_in)
 	rand_note = (note_in[0]==1 and m.rndFirstNoteF) and  -- select on note pos 1 && first note is root flag
 		m.root or m.root + m.noteProbTable[math.random(1, #m.noteProbTable)] -- get appropriate note (fixed/random)
 		
-	if m.rndOctX2F then
-		local oct = m.octProbTable[math.random(1, #m.octProbTable)] -- get octave
-		local excluded = false
-		for idx, offset in ipairs(m.preNoteProbTable) do -- find the slider that produced this note
-			if m.root + offset == rand_note and m.octExcl[idx] then excluded = true; break end
-		end
-		if not excluded then rand_note = rand_note + oct end -- excluded notes stay in the base octave
-	end
-	
 	return rand_note
 	
 	--old code for posterity :P
@@ -446,6 +444,7 @@ function SetScale(scaleName, allScales, scale)
 		end
 	end
 
+	if scale[#scale] == 12 then scale[#scale] = nil end -- the octave root belongs to the next octave
 end
 
 function ShuffleNotes()
@@ -508,22 +507,6 @@ function ShuffleNotes()
 	PurgeNoteBuf()
 	InsertNotes()
 
-end
-
-function UpdateSliderLabels(sliderTable, preProbTable)
--- UpdateSliderLabels() args t_noteSliders, m.preNoteProbTable
--- sets the sliders to the appropriate scale notes, including blanks
-
-	for k, v in pairs(sliderTable) do
-		if preProbTable[k] then -- if there's a Scale note
-			-- set the slider to the note name
-			sliderTable[k].label = m.notes[Wrap((preProbTable[k] + 1) + m.root, 12)]
-			if sliderTable[k].val1 == 0 then sliderTable[k].val1 = 1 end
-		else
-			sliderTable[k].label = ""
-			sliderTable[k].val1 = 0
-		end
-	end
 end
 
 
@@ -1084,10 +1067,13 @@ t_winElements = {winFrame, zoomDrop, winText, layerBtn01, layerBtn02, layerBtn03
 
 -- key, octave, & scale droplists
 dx, dy, dw, dh = 25, 70, 110, 20
-local keyDrop = e.Droplist:new({1, 2, 3}, dx, dy, (dw*0.5)-5, dh, e.col_blue, "Key", e.Arial, m.font_sz, e.col_grey8, m.key, m.notes)
-local octDrop = e.Droplist:new({1, 2, 3}, dx+(dw*0.5)+5, dy, (dw*0.5)-5, dh, e.col_blue, "Oct ", e.Arial, m.font_sz, e.col_grey8, m.oct,{0, 1, 2, 3, 4, 5, 6, 7})
+local keyDrop = e.Droplist:new({1, 2, 3}, dx, dy, 32, dh, e.col_blue, "Key", e.Arial, m.font_sz, e.col_grey8, m.key, m.notes)
+local fromDrop = e.Droplist:new({1, 2, 3}, dx+39, dy, 32, dh, e.col_blue, "From", e.Arial, m.font_sz, e.col_grey8, m.oct, {0, 1, 2, 3, 4, 5, 6, 7})
+local toDrop = e.Droplist:new({1, 2, 3}, dx+78, dy, 32, dh, e.col_blue, "To", e.Arial, m.font_sz, e.col_grey8, m.octHi, {0, 1, 2, 3, 4, 5, 6, 7})
+fromDrop.isDisabled = function(i) return i > toDrop.val1 end
+toDrop.isDisabled = function(i) return i < fromDrop.val1 end
 local scaleDrop = e.Droplist:new({1, 2, 3}, dx, dy + 50, dw, dh, e.col_blue, "Scale", e.Arial, m.font_sz, e.col_grey8, 1, m.scalelist)
-local t_Droplists = {keyDrop, octDrop, scaleDrop} 
+local t_Droplists = {keyDrop, fromDrop, toDrop, scaleDrop} 
 
 
 
@@ -1116,27 +1102,30 @@ local noteSldr09 = e.Vert_Slider:new({1}, nx+(np*8), ny, nw, nh, e.col_blue, "",
 local noteSldr10 = e.Vert_Slider:new({1}, nx+(np*9), ny, nw, nh, e.col_blue, "", e.Arial, m.font_sz, e.col_grey8, 1, 0, 0, 12, 1)
 local noteSldr11 = e.Vert_Slider:new({1}, nx+(np*10), ny, nw, nh, e.col_blue, "", e.Arial, m.font_sz, e.col_grey8, 1, 0, 0, 12, 1)
 local noteSldr12 = e.Vert_Slider:new({1}, nx+(np*11), ny, nw, nh, e.col_blue, "", e.Arial, m.font_sz, e.col_grey8, 1, 0, 0, 12, 1)
-local noteSldr13 = e.Vert_Slider:new({1}, nx+(np*12), ny, nw, nh, e.col_blue, "", e.Arial, m.font_sz, e.col_grey8, 1, 0, 0, 12, 1)
 
 -- Note probability slider table
 local t_noteSliders = {noteSldr01, noteSldr02, noteSldr03, noteSldr04, noteSldr05, noteSldr06, noteSldr07,
-	noteSldr08, noteSldr09, noteSldr10, noteSldr11, noteSldr12, noteSldr13}
+	noteSldr08, noteSldr09, noteSldr10, noteSldr11, noteSldr12}
 	
 -- Note probability slider label (Textbox) - right-click to reset all
-local probSldrText = e.Textbox:new({1}, nx, 210, 510, 20, e.col_grey5, "Note Weight Sliders", e.Arial, m.font_sz, e.col_grey7)
+local probSldrText = e.Textbox:new({1}, nx, 210, np*12-10, 20, e.col_grey5, "Note Weight Sliders", e.Arial, m.font_sz, e.col_grey7)
 
--- Note octave doubler probability slider
-local octProbSldr = e.Vert_Slider:new({1}, nx+(np*13) + 10,  ny, nw, nh, e.col_blue, "%", e.Arial, m.font_sz, e.col_grey8, m.rndOctProb, 0, 0, 10, 1)
-local octProbText = e.Textbox:new({1}, nx+(np*13) + 10, 210, (nw), 20, e.col_grey5, "Oct", e.Arial, m.font_sz, e.col_grey7) 
+-- octave page selector
+local pageDrop = e.Droplist:new({1}, nx+(np*12)+10, ny+65, 50, 20, e.col_blue, "Page", e.Arial, m.font_sz, e.col_grey8, 1, {""})
+t_Droplists[#t_Droplists + 1] = pageDrop
 
--- Upper-octave exclusion toggles (one per note slider) - shown when Octave X2 is on
-local t_octExclBtns = {}
-for i = 1, 13 do
-	t_octExclBtns[i] = e.Button:new({1}, nx+(np*(i-1)), 233, nw, 18, e.col_grey5, "+12", e.Arial, m.font_sz, e.col_grey8)
+-- previous / next octave page buttons, beneath and above the page selector
+local nextPageBtn = e.Button:new({1}, nx+(np*12)+10, ny+20, 50, 20, e.col_blue, "Next", e.Arial, m.font_sz, e.col_grey8)
+local prevPageBtn = e.Button:new({1}, nx+(np*12)+10, ny+95, 50, 20, e.col_blue, "Prev", e.Arial, m.font_sz, e.col_grey8)
+
+-- 'Follow base' toggles (one per note slider) - shown on pages above the base octave
+local t_followBtns = {}
+for i = 1, 12 do
+	t_followBtns[i] = e.Button:new({1}, nx+(np*(i-1)), 233, nw, 18, e.col_grey5, "base", e.Arial, m.font_sz, e.col_grey8)
 end
 
 -- Note randomiser options
-local noteOptionsCb = e.Checkbox:new({1}, nx+(np*14)+10, ny+30, 30, 30, e.col_orange, "", e.Arial, m.font_sz, e.col_grey8, {0,0,0},   {"All / Sel Notes", "1st Note = Root", "Octave X2"})
+local noteOptionsCb = e.Checkbox:new({1}, nx+(np*14)+10, ny+30, 30, 30, e.col_orange, "", e.Arial, m.font_sz, e.col_grey8, {0,0},   {"All / Sel Notes", "1st Note = Root"})
 local noteOptionText = e.Textbox:new({1}, nx+(np*14)+20, 210, (nw*4), 20, e.col_grey5, "Options", e.Arial, m.font_sz, e.col_grey7)
 
 
@@ -1221,11 +1210,11 @@ local msgText = e.Textbox:new({9}, m.win_x + 10, m.win_y + 30, m.win_w - 40, m.w
 
 --  Shared Element Tables  -----------------------------------------------------
 --------------------------------------------------------------------------------
-local t_Buttons = {randomBtn, shuffleBtn, sequenceBtn, seqShiftLBtn, seqShiftRBtn, euclidBtn}
+local t_Buttons = {randomBtn, shuffleBtn, sequenceBtn, seqShiftLBtn, seqShiftRBtn, euclidBtn, nextPageBtn, prevPageBtn}
 local t_Checkboxes = {noteOptionsCb, seqOptionsCb, eucOptionsCb}
 local t_RadButtons = {seqGridRad}
-local t_RSliders = {octProbSldr, seqAccRSldr, seqAccProbSldr, seqLegProbSldr}
-local t_Textboxes = {probSldrText, octProbText, seqGridText, seqSldrText, seqShiftVal, seqShiftText, seqAccSldrText, seqLegSldrText, txtEuclidLabel, optText, msgText}
+local t_RSliders = {seqAccRSldr, seqAccProbSldr, seqLegProbSldr}
+local t_Textboxes = {probSldrText, seqGridText, seqSldrText, seqShiftVal, seqShiftText, seqAccSldrText, seqLegSldrText, txtEuclidLabel, optText, msgText}
 
 
 
@@ -1407,21 +1396,12 @@ randomBtn.onLClick = function() -- Random button action
 	if m.activeTake and m.mItem then
 		m.seqShift = 0; m.seqShiftMin = 0; m.seqShiftMax = 0 -- reset shift
 		seqShiftVal.label = tostring(m.seqShift)
-		GenProbTable(m.preNoteProbTable, t_noteSliders, m.noteProbTable)
+		GenNoteProbTable(m.preNoteProbTable, m.noteProbTable)
 		if #m.noteProbTable == 0 then return end
-		GenOctaveTable(m.octProbTable, octProbSldr)
 		GetNotesFromTake() 
 		RandomiseNotes()
 
-		-- set project ext state	
-		pExtState.noteSliders = {}
-
-		for k, v in pairs(t_noteSliders) do
-			pExtState.noteSliders[k] = v.val1
-		end
-
-		pExtState.rndOctProb = octProbSldr.val1
-		pExtSaveStateF = true
+		SaveWeights() -- set project ext state
 	end --m.activeTake
 end 
 
@@ -1440,41 +1420,77 @@ noteOptionsCb.onLClick = function() -- Randomiser options toggle logic
 
 	m.rndAllNotesF =  noteOptionsCb.val1[1] == 1 and true or false -- All / Sel Notes
 	m.rndFirstNoteF = noteOptionsCb.val1[2] == 1 and true or false -- 1st Note Root
-	m.rndOctX2F =     noteOptionsCb.val1[3] == 1 and true or false -- Octave X2
 
-	pExtState.noteOptionsCb = {m.rndAllNotesF, m.rndFirstNoteF, m.rndOctX2F}
+	pExtState.noteOptionsCb = {m.rndAllNotesF, m.rndFirstNoteF}
 	pExtSaveStateF = true
 
 end
 
-function UpdateOctExclBtn(i) -- show a toggle's state: orange "off" = excluded from upper octave
-	local b = t_octExclBtns[i]
-	local col = m.octExcl[i] and e.col_orange or e.col_grey5
-	b.r, b.g, b.b, b.a = table.unpack(col)
-	b.label = m.octExcl[i] and "off" or "+12"
-end
-
-function SaveOctExcl() -- write the exclusions to project ext state (nil when none are set)
-	local list = {}
-	for i = 1, 13 do if m.octExcl[i] then list[#list + 1] = i end end
-	pExtState.octExcl = #list > 0 and list or nil
+function SaveWeights() -- write the note weights to project ext state
+	pExtState.noteSliders = {}
+	for i = 1, 12 do pExtState.noteSliders[i] = m.weights[1][i] end
+	pExtState.octWeights = m.weights
+	pExtState.octCustom = m.custom
 	pExtSaveStateF = true
 end
 
-for i = 1, 13 do
-	t_octExclBtns[i].onLClick = function() -- toggle upper-octave exclusion for note i
-		if not m.rndOctX2F then return end
-		m.octExcl[i] = not m.octExcl[i] or nil
-		UpdateOctExclBtn(i)
-		SaveOctExcl()
+function SyncNoteSliders() -- point the sliders, toggles and page list at the current octave page
+	local count = m.octHi - m.oct + 1
+	if m.page > count then m.page = 1 end
+
+	local pages = {}
+	for p = 1, count do pages[p] = m.notes[m.key] .. (m.oct + p - 2) end
+	pageDrop.val2, pageDrop.val1 = pages, m.page
+
+	-- grey out a page button when there is no page in that direction
+	nextPageBtn.r, nextPageBtn.g, nextPageBtn.b, nextPageBtn.a = table.unpack(m.page < count and e.col_blue or e.col_grey5)
+	prevPageBtn.r, prevPageBtn.g, prevPageBtn.b, prevPageBtn.a = table.unpack(m.page > 1 and e.col_blue or e.col_grey5)
+
+	for i, sldr in ipairs(t_noteSliders) do
+		local offset = m.preNoteProbTable[i]
+		local follow = m.page > 1 and not m.custom[m.page][i]
+		sldr.label = offset and m.notes[Wrap((offset + 1) + m.root, 12)] or ""
+		sldr.val1 = offset and m.weights[follow and 1 or m.page][i] or 0 -- unused slots show empty
+		sldr.disabled = follow or not offset -- unused slots keep their hidden weight
+		sldr.r, sldr.g, sldr.b, sldr.a = table.unpack(follow and e.col_grey5 or e.col_blue)
+
+		local btn = t_followBtns[i]
+		btn.label = follow and "base" or "own"
+		btn.r, btn.g, btn.b, btn.a = table.unpack(follow and e.col_orange or e.col_grey5)
 	end
+end
+
+for i = 1, 12 do
+	t_noteSliders[i].onMove = function()
+		m.weights[m.page][i] = t_noteSliders[i].val1
+	end
+
+	t_followBtns[i].onLClick = function() -- toggle 'Follow base' for note i on this page
+		if m.page == 1 or not m.preNoteProbTable[i] then return end
+		m.custom[m.page][i] = not m.custom[m.page][i] or nil
+		if m.custom[m.page][i] and not m.weights[m.page][i] then
+			m.weights[m.page][i] = m.weights[1][i] -- first time: start at the base weight
+		end
+		SaveWeights()
+	end
+end
+
+pageDrop.onLClick = function() -- Octave page droplist
+	m.page = pageDrop.val1
+end
+
+nextPageBtn.onLClick = function() -- one octave page up
+	m.page = math.min(m.page + 1, m.octHi - m.oct + 1)
+end
+
+prevPageBtn.onLClick = function() -- one octave page down
+	m.page = math.max(m.page - 1, 1)
 end
 
 keyDrop.onLClick = function() -- Root Key droplist
 
 	m.key = keyDrop.val1
 	m.root = SetRootNote(m.oct, m.key)	
-	UpdateSliderLabels(t_noteSliders, m.preNoteProbTable)
 	
 	-- set project ext state
 	pExtState.key = m.key
@@ -1482,65 +1498,50 @@ keyDrop.onLClick = function() -- Root Key droplist
 	pExtSaveStateF = true
 end
 
-octDrop.onLClick = function() -- Octave droplist
-
-	m.oct = octDrop.val1
+function SetOctaveRange() -- keep From <= To, then store the range
+	m.oct, m.octHi = fromDrop.val1, toDrop.val1
 	m.root = SetRootNote(m.oct, m.key)
 	
 	-- set project ext state	
 	pExtState.oct = m.oct
+	pExtState.octTo = m.octHi
 	pExtState.root = m.root
 	pExtSaveStateF = true
+end
+
+fromDrop.onLClick = function() -- 'From' octave droplist
+	fromDrop.val1 = math.min(fromDrop.val1, toDrop.val1) -- mouse wheel can overshoot
+	SetOctaveRange()
+end
+
+toDrop.onLClick = function() -- 'To' octave droplist
+	toDrop.val1 = math.max(toDrop.val1, fromDrop.val1)
+	SetOctaveRange()
 end
 
 scaleDrop.onLClick = function() -- Scale droplist
 
 	SetScale(scaleDrop.val2[scaleDrop.val1], m.scales, m.preNoteProbTable)
-	UpdateSliderLabels(t_noteSliders, m.preNoteProbTable)
 	
 	-- set project ext state	
 	pExtState.curScaleName = scaleDrop.val2[scaleDrop.val1]
 	pExtSaveStateF = true
 end	
 
-probSldrText.onRClick = function() -- Reset note probability sliders
+probSldrText.onRClick = function() -- Reset note weights on every octave page
 
 	gfx.x = gfx.mouse_x; gfx.y = gfx.mouse_y
 	local result = gfx.showmenu("Reset Note Sliders")
 
 	if result == 1 then 
-	
-		for k, v in pairs(t_noteSliders) do -- reset the sliders
-			if v.label ~= "" then v.val1 = 1 end
-		end -- in pairs(t_noteSliders)
-
-		if pExtState.noteSliders then -- write the new proj ext state
-			for k, v in pairs(t_noteSliders) do
-				if v.label ~= "" then pExtState.noteSliders[k] = v.val1 end
-			end -- in pairs(t_noteSliders)
-		end -- pExtState.noteSliders
-
-		pExtSaveStateF = true	-- set the ext state save flag
+		ResetWeights()
+		SaveWeights()
 	end -- result
 end
 
-octProbText.onRClick = function() -- Reset octave probability slider
-
-	gfx.x = gfx.mouse_x; gfx.y = gfx.mouse_y
-	local result = gfx.showmenu("Reset Octave Slider")
-
-	if result == 1 then 
-		octProbSldr.val1 = m.rndOctProb
-		m.octExcl = {} -- also clear upper-octave exclusions
-		for i = 1, 13 do UpdateOctExclBtn(i) end
-		SaveOctExcl()
-		
-		if pExtState.rndOctProb then -- write the new proj ext state
-				pExtState.rndOctProb = nil
-		end -- pExtState.noteSliders
-	
-		pExtSaveStateF = true	-- set the ext state save flag
-	end -- result
+function ResetWeights() -- all weights to 1, every higher octave following base
+	for page = 1, #m.weights do m.weights[page], m.custom[page] = {}, {} end
+	for i = 1, 12 do m.weights[1][i] = 1 end
 end
 
 -- defaults
@@ -1555,8 +1556,17 @@ function SetDefaultScaleOpts() -- Set default scale options
 	-- if octave saved in project state, load it
 	if pExtState.oct then 
 		m.oct = math.floor(tonumber(pExtState.oct))
-		octDrop.val1 = m.oct
 	end
+	
+	-- load the 'To' octave; older projects only saved the Octave X2 flag
+	if pExtState.octTo then
+		m.octHi = math.floor(tonumber(pExtState.octTo))
+	else
+		local x2 = pExtState.noteOptionsCb and pExtState.noteOptionsCb[3] == true
+		m.octHi = math.min(8, m.oct + (x2 and 1 or 0))
+		if pExtState.oct or x2 then pExtState.octTo = m.octHi; pExtSaveStateF = true end
+	end
+	fromDrop.val1, toDrop.val1 = m.oct, m.octHi
 	
 	-- set the midi note number for scale root
 	m.root = SetRootNote(m.oct, m.key) 
@@ -1577,7 +1587,6 @@ function SetDefaultScaleOpts() -- Set default scale options
 	end	
 
 	SetScale(m.curScaleName, m.scales, m.preNoteProbTable)	--set chosen scale
-	UpdateSliderLabels(t_noteSliders, m.preNoteProbTable) -- set sliders labels to current scale notes
 end
 
 function SetDefaultRndOptions() -- Set default randomiser options
@@ -1586,39 +1595,29 @@ function SetDefaultRndOptions() -- Set default randomiser options
 	if pExtState.noteOptionsCb then
 		m.rndAllNotesF =  pExtState.noteOptionsCb[1] == true and true or false 
 		m.rndFirstNoteF = pExtState.noteOptionsCb[2] == true and true or false
-		m.rndOctX2F =     pExtState.noteOptionsCb[3] == true and true or false
 	end
 	
 	-- set randomiser options using defaults, or loaded project state
 	noteOptionsCb.val1[1] = (true and m.rndAllNotesF) and 1 or 0 -- all notes
 	noteOptionsCb.val1[2] = (true and m.rndFirstNoteF) and 1 or 0 -- first note root
-	noteOptionsCb.val1[3] = (true and m.rndOctX2F) and 1 or 0 -- octave doubler
 end
 
 function SetDefaultRndSliders() -- Set default randomiser sliders
 
-	-- if randomiser sliders were saved to project state, load them
-	if pExtState.noteSliders then
-		for k, v in pairs(t_noteSliders) do
-			v.val1 = pExtState.noteSliders[k]
-		end
-	else
-		for k, v in pairs(t_noteSliders) do
-			v.val1 = 1
-		end
-	end -- load note sliders pExtState
-	
-	if pExtState.rndOctProb then -- octave probability slider
-		octProbSldr.val1 = pExtState.rndOctProb
-	else
-		octProbSldr.val1 = m.rndOctProb
-	end
+	ResetWeights()
 
-	m.octExcl = {} -- upper-octave exclusions (default: none)
-	if pExtState.octExcl then
-		for _, i in ipairs(pExtState.octExcl) do m.octExcl[i] = true end
+	-- if note weights were saved to project state, load them
+	if pExtState.noteSliders then
+		for i = 1, 12 do
+			-- older versions saved 0 for slots outside the scale: leave those at the default
+			if pExtState.octWeights or m.preNoteProbTable[i] then m.weights[1][i] = pExtState.noteSliders[i] or 0 end
+		end
 	end
-	for i = 1, 13 do UpdateOctExclBtn(i) end
+	for page = 2, #m.weights do
+		for i, v in pairs(pExtState.octCustom and pExtState.octCustom[page] or {}) do m.custom[page][i] = v end
+		for i, v in pairs(pExtState.octWeights and pExtState.octWeights[page] or {}) do m.weights[page][i] = v end
+	end
+	pExtState.rndOctProb, pExtState.octExcl = nil, nil -- settings from older versions
 end
 
 
@@ -2078,12 +2077,15 @@ end
 
 function DrawGUI()
 
+	SyncNoteSliders()
 	for key, winElms in pairs(t_winElements) do winElms:draw() end
 	--for key, frame in pairs(t_Frames) do frame:draw() end 
 	for key, check in pairs(t_Checkboxes) do check:draw() end
 	for key, radio in pairs(t_RadButtons) do radio:draw() end	
 	for key, btn in pairs(t_Buttons) do btn:draw() end
-	if m.rndOctX2F then for key, btn in pairs(t_octExclBtns) do btn:draw() end end
+	if m.page > 1 then
+		for i, btn in ipairs(t_followBtns) do if m.preNoteProbTable[i] then btn:draw() end end
+	end
 	for key, dlist in pairs(t_Droplists) do dlist:draw() end 
 	--for key, knb in pairs(t_Knobs) do knb:draw() end
 	for key, rsliders in pairs(t_RSliders) do rsliders:draw() end
